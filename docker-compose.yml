@@ -1,0 +1,8 @@
+services:
+  users-service:
+    image: ghcr.io/nq-bank/users-service:${USERS_TAG:?set USERS_TAG}
+    environment:
+      GRPC_PORT: "50051"
+    ports:
+      - "50051:50051" # только для теста; в проде порт наружу не нужен
+    restart: unless-stopped
