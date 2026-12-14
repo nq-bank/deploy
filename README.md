@@ -8,6 +8,7 @@
 git clone https://github.com/nq-bank/deploy.git
 cd deploy
 cp .env.example .env   # при необходимости поменять USERS_TAG
+docker login ghcr.io   # нужен, пока пакет ghcr.io/nq-bank/users-service приватный (публичность меняется только в UI GitHub: Packages -> users-service -> Package settings)
 just up                # docker compose pull && docker compose up -d
 ```
 
