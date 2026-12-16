@@ -7,12 +7,20 @@
 ```bash
 git clone https://github.com/nq-bank/deploy.git
 cd deploy
-cp .env.example .env   # при необходимости поменять USERS_TAG
-docker login ghcr.io   # нужен, пока пакет ghcr.io/nq-bank/users-service приватный (публичность меняется только в UI GitHub: Packages -> users-service -> Package settings)
-just up                # docker compose pull && docker compose up -d
+just up   # синхронизирует USERS_TAG из .env.example в .env, тянет публичный образ с GHCR и поднимает сервис
 ```
 
-В `.env` задаётся `USERS_TAG` (например `v1.0.0`). Хардкода тега в `docker-compose.yml` нет — только переменная окружения. `.env` в git не коммитится.
+Пакет `ghcr.io/nq-bank/users-service` публичный — `docker login ghcr.io` не нужен, образ подтягивается по ссылке из `docker-compose.yml`.
+
+Желаемая версия сервиса задаётся `USERS_TAG` в `.env.example` (трекается в git, тег в `docker-compose.yml` не захардкожен). Локальный `.env` синхронизируется автоматически в `just up` и в git не коммитится.
+
+## Автодеплой (CI)
+
+Цепочка: тег `v*` в `nq-bank/users-service` → CI собирает Dockerfile и пушит образ в GHCR (`:<tag>` и `:latest`) → `repository_dispatch` в этот репозиторий → workflow `.github/workflows/deploy.yml` (GitHub-hosted runner) smoke-тестит образ (`docker compose pull` + `up` + `grpcurl list :50051`) и фиксирует новый тег в `.env.example` коммитом `deploy: bump USERS_TAG to <tag>`.
+
+На хосте обновление: `git pull && just up` — `just up` сам подтянет новый `USERS_TAG` из `.env.example`, скачает образ и пересоздаст контейнер.
+
+Ручной запуск деплоя без dispatch: Actions → `deploy` → `Run workflow` (можно указать произвольный тег).
 
 ## Проверка
 

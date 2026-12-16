@@ -1,8 +1,11 @@
 name: deploy
 
-# Автодеплой users-service: срабатывает от repository_dispatch из nq-bank/users-service
-# (после пуша нового образа в GHCR по тегу v*) или вручную через workflow_dispatch.
-# Раннер: self-hosted на целевом хосте (label: docker).
+# Автодеплой users-service.
+# Триггер: repository_dispatch из nq-bank/users-service после пуша образа в GHCR по тегу v*
+# (или вручную через workflow_dispatch).
+# Раннер GitHub-hosted: workflow подтягивает публичный образ с ghcr.io по ссылке из
+# docker-compose.yml, smoke-тестит его (up + gRPC list) и фиксирует новый USERS_TAG
+# в .env.example. На хосте достаточно: git pull && just up.
 
 on:
   repository_dispatch:
@@ -18,11 +21,12 @@ concurrency:
   group: deploy-users-service
   cancel-in-progress: false
 
+permissions:
+  contents: write # bump USERS_TAG в .env.example
+
 jobs:
   deploy:
-    runs-on: [self-hosted, linux, docker]
-    env:
-      COMPOSE_PROJECT_NAME: deploy
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -35,28 +39,49 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Deploying users-service:$TAG"
 
-      - name: Update .env
-        run: |
-          if [ ! -f .env ]; then cp .env.example .env; fi
-          sed -i "s/^USERS_TAG=.*/USERS_TAG=${{ steps.tag.outputs.tag }}/" .env
-          cat .env
+      # Пока пакет GHCR приватный — нужен логин. После перевода пакета в public
+      # секрет GHCR_TOKEN можно удалить, шаг пропустится сам.
+      - name: Login to GHCR (only while package is private)
+        if: ${{ secrets.GHCR_TOKEN != '' }}
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ secrets.GHCR_USERNAME }}
+          password: ${{ secrets.GHCR_TOKEN }}
 
-      - name: Pull and start
+      - name: Install grpcurl
+        run: |
+          curl -fsSL -o /tmp/grpcurl.tar.gz https://github.com/fullstorydev/grpcurl/releases/download/v1.9.3/grpcurl_1.9.3_linux_x86_64.tar.gz
+          tar -xzf /tmp/grpcurl.tar.gz -C /usr/local/bin grpcurl
+
+      - name: Smoke-test (pull + up + gRPC list)
+        env:
+          USERS_TAG: ${{ steps.tag.outputs.tag }}
         run: |
           docker compose pull
           docker compose up -d
-          docker compose ps
-
-      - name: Healthcheck (gRPC list on :50051)
-        run: |
-          GRPCURL="$(command -v grpcurl || echo "$HOME/go/bin/grpcurl")"
-          for i in $(seq 1 10); do
-            if "$GRPCURL" -plaintext localhost:50051 list; then
-              echo "OK: users-service отвечает на :50051"
+          trap 'docker compose down' EXIT
+          for i in $(seq 1 15); do
+            if grpcurl -plaintext localhost:50051 list; then
+              echo "OK: users-service:$USERS_TAG отвечает на :50051"
               exit 0
+            fi
+            if [ "$i" = 15 ]; then
+              echo "Healthcheck FAILED"
+              docker compose logs || true
+              exit 1
             fi
             sleep 2
           done
-          echo "Healthcheck FAILED"
-          docker compose logs --tail=50 || true
-          exit 1
+
+      - name: Bump USERS_TAG in .env.example
+        run: |
+          sed -i "s/^USERS_TAG=.*/USERS_TAG=${{ steps.tag.outputs.tag }}/" .env.example
+          if git diff --quiet; then
+            echo "USERS_TAG already ${{ steps.tag.outputs.tag }} — nothing to commit"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "deploy: bump USERS_TAG to ${{ steps.tag.outputs.tag }}"
+          git push
