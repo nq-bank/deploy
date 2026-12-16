@@ -1,6 +1,6 @@
 # deploy
 
-Оркестрация тестового `users-service`: тянет готовый образ из GHCR по тегу и поднимает сервис.
+Оркестрация сервисов организации (`users-service`, `frontend`): compose тянет готовые образы из GHCR по тегам и поднимает сервисы (`users-service` на `:50051`, `frontend` на http://localhost:8080).
 
 ## Быстрый старт
 
@@ -10,17 +10,17 @@ cd deploy
 just up   # синхронизирует USERS_TAG из .env.example в .env, тянет публичный образ с GHCR и поднимает сервис
 ```
 
-Пакет `ghcr.io/nq-bank/users-service` публичный — `docker login ghcr.io` не нужен, образ подтягивается по ссылке из `docker-compose.yml`.
+Пакеты `ghcr.io/nq-bank/users-service` и `ghcr.io/nq-bank/frontend` публичные — `docker login ghcr.io` не нужен, образы подтягиваются по ссылкам из `docker-compose.yml`.
 
-Желаемая версия сервиса задаётся `USERS_TAG` в `.env.example` (трекается в git, тег в `docker-compose.yml` не захардкожен). Локальный `.env` синхронизируется автоматически в `just up` и в git не коммитится.
+Желаемые версии сервисов задаются `USERS_TAG` и `FRONTEND_TAG` в `.env.example` (трекается в git, теги в `docker-compose.yml` не захардкожены). Локальный `.env` синхронизируется автоматически в `just up` и в git не коммитится.
 
 ## Автодеплой (CI)
 
-Цепочка: тег `v*` в `nq-bank/users-service` → CI собирает Dockerfile и пушит образ в GHCR (`:<tag>` и `:latest`) → `repository_dispatch` в этот репозиторий → workflow `.github/workflows/deploy.yml` (GitHub-hosted runner) smoke-тестит образ (`docker compose pull` + `up` + `grpcurl list :50051`) и фиксирует новый тег в `.env.example` коммитом `deploy: bump USERS_TAG to <tag>`.
+Цепочка для каждого микросервиса: тег `v*` в его репозитории (`nq-bank/users-service` / `nq-bank/frontend`) → CI собирает Dockerfile и пушит образ в GHCR (`:<tag>` и `:latest`) → `repository_dispatch` в этот репозиторий (`users-service-released` / `frontend-released`) → workflow `.github/workflows/deploy.yml` (GitHub-hosted runner) smoke-тестит образы (`docker compose pull` + `up` + `grpcurl list :50051` + HTTP-проверка `frontend` на `:8080`) и фиксирует новые теги в `.env.example` коммитом `deploy: bump ...`.
 
-На хосте обновление: `git pull && just up` — `just up` сам подтянет новый `USERS_TAG` из `.env.example`, скачает образ и пересоздаст контейнер.
+На хосте обновление: `git pull && just up` — `just up` сам подтянет новые теги из `.env.example`, скачает образы и пересоздаст контейнеры.
 
-Ручной запуск деплоя без dispatch: Actions → `deploy` → `Run workflow` (можно указать произвольный тег).
+Ручной запуск деплоя без dispatch: Actions → `deploy` → `Run workflow` (можно указать произвольные теги).
 
 ## Проверка
 

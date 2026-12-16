@@ -6,3 +6,9 @@ services:
     ports:
       - "50051:50051" # только для теста; в проде порт наружу не нужен
     restart: unless-stopped
+
+  frontend:
+    image: ghcr.io/nq-bank/frontend:${FRONTEND_TAG:?set FRONTEND_TAG}
+    ports:
+      - "8080:80"
+    restart: unless-stopped

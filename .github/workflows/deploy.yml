@@ -1,28 +1,32 @@
 name: deploy
 
-# Автодеплой users-service.
-# Триггер: repository_dispatch из nq-bank/users-service после пуша образа в GHCR по тегу v*
-# (или вручную через workflow_dispatch).
-# Раннер GitHub-hosted: workflow подтягивает публичный образ с ghcr.io по ссылке из
-# docker-compose.yml, smoke-тестит его (up + gRPC list) и фиксирует новый USERS_TAG
+# Автодеплой микросервисов (users-service, frontend).
+# Триггеры: repository_dispatch из nq-bank/users-service / nq-bank/frontend после пуша
+# образов в GHCR по тегу v* (или вручную через workflow_dispatch).
+# Раннер GitHub-hosted: workflow подтягивает публичные образы с ghcr.io по ссылкам из
+# docker-compose.yml, smoke-тестит их (gRPC list + HTTP /) и фиксирует новые теги
 # в .env.example. На хосте достаточно: git pull && just up.
 
 on:
   repository_dispatch:
-    types: [users-service-released]
+    types: [users-service-released, frontend-released]
   workflow_dispatch:
     inputs:
       users_tag:
-        description: "Тег users-service (пусто = latest)"
+        description: "Тег users-service (пусто = из .env.example)"
+        required: false
+        default: ""
+      frontend_tag:
+        description: "Тег frontend (пусто = из .env.example)"
         required: false
         default: ""
 
 concurrency:
-  group: deploy-users-service
+  group: deploy
   cancel-in-progress: false
 
 permissions:
-  contents: write # bump USERS_TAG в .env.example
+  contents: write # bump тегов в .env.example
 
 jobs:
   deploy:
@@ -30,24 +34,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Resolve USERS_TAG
+      - name: Resolve tags
         id: tag
         run: |
-          TAG="${{ inputs.users_tag }}"
-          [ -n "$TAG" ] || TAG="${{ github.event.client_payload.tag }}"
-          [ -n "$TAG" ] || TAG="latest"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Deploying users-service:$TAG"
+          USERS_TAG="${{ inputs.users_tag }}"
+          FRONTEND_TAG="${{ inputs.frontend_tag }}"
+          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
+            if [ "${{ github.event.action }}" = "frontend-released" ]; then
+              FRONTEND_TAG="${{ github.event.client_payload.tag }}"
+            else
+              USERS_TAG="${{ github.event.client_payload.tag }}"
+            fi
+          fi
+          [ -n "$USERS_TAG" ] || USERS_TAG=$(grep '^USERS_TAG=' .env.example | cut -d= -f2)
+          [ -n "$FRONTEND_TAG" ] || FRONTEND_TAG=$(grep '^FRONTEND_TAG=' .env.example | cut -d= -f2)
+          echo "users_tag=$USERS_TAG" >> "$GITHUB_OUTPUT"
+          echo "frontend_tag=$FRONTEND_TAG" >> "$GITHUB_OUTPUT"
+          echo "users-service:$USERS_TAG frontend:$FRONTEND_TAG"
 
-      # Пока пакет GHCR приватный — нужен логин. После перевода пакета в public
+      # Пока пакеты GHCR приватные — нужен логин. После перевода пакетов в public
       # секрет GHCR_TOKEN можно удалить, шаг сам пропустит логин.
-      - name: Login to GHCR (only while package is private)
+      - name: Login to GHCR (only while packages are private)
         env:
           GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
           GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
         run: |
           if [ -z "$GHCR_TOKEN" ]; then
-            echo "GHCR_TOKEN not set — package is public, skip login"
+            echo "GHCR_TOKEN not set — packages are public, skip login"
             exit 0
           fi
           echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
@@ -57,34 +70,37 @@ jobs:
           curl -fsSL -o /tmp/grpcurl.tar.gz https://github.com/fullstorydev/grpcurl/releases/download/v1.9.3/grpcurl_1.9.3_linux_x86_64.tar.gz
           tar -xzf /tmp/grpcurl.tar.gz -C /usr/local/bin grpcurl
 
-      - name: Smoke-test (pull + up + gRPC list)
+      - name: Smoke-test (pull + up + gRPC list + HTTP /)
         env:
-          USERS_TAG: ${{ steps.tag.outputs.tag }}
+          USERS_TAG: ${{ steps.tag.outputs.users_tag }}
+          FRONTEND_TAG: ${{ steps.tag.outputs.frontend_tag }}
         run: |
           docker compose pull
           docker compose up -d
           trap 'docker compose down' EXIT
           for i in $(seq 1 15); do
-            if grpcurl -plaintext localhost:50051 list; then
-              echo "OK: users-service:$USERS_TAG отвечает на :50051"
+            if grpcurl -plaintext localhost:50051 list >/dev/null 2>&1 && curl -fsS http://localhost:8080/ >/dev/null 2>&1; then
+              echo "OK: users-service:$USERS_TAG на :50051, frontend:$FRONTEND_TAG на :8080"
               exit 0
             fi
             if [ "$i" = 15 ]; then
               echo "Healthcheck FAILED"
+              docker compose ps || true
               docker compose logs || true
               exit 1
             fi
             sleep 2
           done
 
-      - name: Bump USERS_TAG in .env.example
+      - name: Bump tags in .env.example
         run: |
-          sed -i "s/^USERS_TAG=.*/USERS_TAG=${{ steps.tag.outputs.tag }}/" .env.example
+          sed -i "s/^USERS_TAG=.*/USERS_TAG=${{ steps.tag.outputs.users_tag }}/" .env.example
+          sed -i "s/^FRONTEND_TAG=.*/FRONTEND_TAG=${{ steps.tag.outputs.frontend_tag }}/" .env.example
           if git diff --quiet; then
-            echo "USERS_TAG already ${{ steps.tag.outputs.tag }} — nothing to commit"
+            echo "tags already up to date — nothing to commit"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "deploy: bump USERS_TAG to ${{ steps.tag.outputs.tag }}"
+          git commit -am "deploy: bump USERS_TAG=${{ steps.tag.outputs.users_tag }} FRONTEND_TAG=${{ steps.tag.outputs.frontend_tag }}"
           git push

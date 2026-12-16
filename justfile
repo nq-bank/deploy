@@ -1,13 +1,19 @@
 # deploy tasks (requires just + docker compose)
 
-# Синхронизировать USERS_TAG из .env.example в .env, скачать образ и поднять сервис
+# Синхронизировать USERS_TAG и FRONTEND_TAG из .env.example в .env, скачать образы и поднять сервисы
 up:
     #!/usr/bin/env bash
     set -euo pipefail
     [ -f .env ] || cp .env.example .env
-    TAG=$(grep '^USERS_TAG=' .env.example | cut -d= -f2)
-    sed -i "s/^USERS_TAG=.*/USERS_TAG=$TAG/" .env
-    echo "USERS_TAG=$TAG"
+    for VAR in USERS_TAG FRONTEND_TAG; do
+      VAL=$(grep "^$VAR=" .env.example | cut -d= -f2)
+      if grep -q "^$VAR=" .env; then
+        sed -i "s/^$VAR=.*/$VAR=$VAL/" .env
+      else
+        echo "$VAR=$VAL" >> .env
+      fi
+      echo "$VAR=$VAL"
+    done
     docker compose pull
     docker compose up -d
 
