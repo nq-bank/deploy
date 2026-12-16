@@ -1,0 +1,62 @@
+name: deploy
+
+# Автодеплой users-service: срабатывает от repository_dispatch из nq-bank/users-service
+# (после пуша нового образа в GHCR по тегу v*) или вручную через workflow_dispatch.
+# Раннер: self-hosted на целевом хосте (label: docker).
+
+on:
+  repository_dispatch:
+    types: [users-service-released]
+  workflow_dispatch:
+    inputs:
+      users_tag:
+        description: "Тег users-service (пусто = latest)"
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy-users-service
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, linux, docker]
+    env:
+      COMPOSE_PROJECT_NAME: deploy
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve USERS_TAG
+        id: tag
+        run: |
+          TAG="${{ inputs.users_tag }}"
+          [ -n "$TAG" ] || TAG="${{ github.event.client_payload.tag }}"
+          [ -n "$TAG" ] || TAG="latest"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Deploying users-service:$TAG"
+
+      - name: Update .env
+        run: |
+          if [ ! -f .env ]; then cp .env.example .env; fi
+          sed -i "s/^USERS_TAG=.*/USERS_TAG=${{ steps.tag.outputs.tag }}/" .env
+          cat .env
+
+      - name: Pull and start
+        run: |
+          docker compose pull
+          docker compose up -d
+          docker compose ps
+
+      - name: Healthcheck (gRPC list on :50051)
+        run: |
+          GRPCURL="$(command -v grpcurl || echo "$HOME/go/bin/grpcurl")"
+          for i in $(seq 1 10); do
+            if "$GRPCURL" -plaintext localhost:50051 list; then
+              echo "OK: users-service отвечает на :50051"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Healthcheck FAILED"
+          docker compose logs --tail=50 || true
+          exit 1
