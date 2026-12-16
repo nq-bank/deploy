@@ -79,8 +79,8 @@ jobs:
           docker compose up -d
           trap 'docker compose down' EXIT
           for i in $(seq 1 15); do
-            if grpcurl -plaintext localhost:50051 list >/dev/null 2>&1 && curl -fsS http://localhost:8080/ >/dev/null 2>&1; then
-              echo "OK: users-service:$USERS_TAG на :50051, frontend:$FRONTEND_TAG на :8080"
+            if grpcurl -plaintext localhost:50051 list >/dev/null 2>&1 && curl -fsS http://localhost:8081/healthz >/dev/null 2>&1 && curl -fsS http://localhost:8080/ >/dev/null 2>&1; then
+              echo "OK: users-service:$USERS_TAG на :50051+:8081, frontend:$FRONTEND_TAG на :8080"
               exit 0
             fi
             if [ "$i" = 15 ]; then

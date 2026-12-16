@@ -3,8 +3,10 @@ services:
     image: ghcr.io/nq-bank/users-service:${USERS_TAG:?set USERS_TAG}
     environment:
       GRPC_PORT: "50051"
+      HTTP_PORT: "8081"
     ports:
       - "50051:50051" # только для теста; в проде порт наружу не нужен
+      - "8081:8081" # HTTP-фасад для браузерного фронта (тот же стор, что gRPC)
     restart: unless-stopped
 
   frontend:
