@@ -9,7 +9,7 @@ name: deploy
 
 on:
   repository_dispatch:
-    types: [users-service-released, frontend-released]
+    types: [users-service-released, frontend-released, landing-released]
   workflow_dispatch:
     inputs:
       users_tag:
@@ -18,6 +18,10 @@ on:
         default: ""
       frontend_tag:
         description: "Тег frontend (пусто = из .env.example)"
+        required: false
+        default: ""
+      landing_tag:
+        description: "Тег landing (пусто = из .env.example)"
         required: false
         default: ""
 
@@ -39,18 +43,21 @@ jobs:
         run: |
           USERS_TAG="${{ inputs.users_tag }}"
           FRONTEND_TAG="${{ inputs.frontend_tag }}"
+          LANDING_TAG="${{ inputs.landing_tag }}"
           if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
-            if [ "${{ github.event.action }}" = "frontend-released" ]; then
-              FRONTEND_TAG="${{ github.event.client_payload.tag }}"
-            else
-              USERS_TAG="${{ github.event.client_payload.tag }}"
-            fi
+            case "${{ github.event.action }}" in
+              frontend-released) FRONTEND_TAG="${{ github.event.client_payload.tag }}" ;;
+              landing-released)  LANDING_TAG="${{ github.event.client_payload.tag }}" ;;
+              *)                 USERS_TAG="${{ github.event.client_payload.tag }}" ;;
+            esac
           fi
           [ -n "$USERS_TAG" ] || USERS_TAG=$(grep '^USERS_TAG=' .env.example | cut -d= -f2)
           [ -n "$FRONTEND_TAG" ] || FRONTEND_TAG=$(grep '^FRONTEND_TAG=' .env.example | cut -d= -f2)
+          [ -n "$LANDING_TAG" ] || LANDING_TAG=$(grep '^LANDING_TAG=' .env.example | cut -d= -f2)
           echo "users_tag=$USERS_TAG" >> "$GITHUB_OUTPUT"
           echo "frontend_tag=$FRONTEND_TAG" >> "$GITHUB_OUTPUT"
-          echo "users-service:$USERS_TAG frontend:$FRONTEND_TAG"
+          echo "landing_tag=$LANDING_TAG" >> "$GITHUB_OUTPUT"
+          echo "users-service:$USERS_TAG frontend:$FRONTEND_TAG landing:$LANDING_TAG"
 
       # Пока пакеты GHCR приватные — нужен логин. После перевода пакетов в public
       # секрет GHCR_TOKEN можно удалить, шаг сам пропустит логин.
@@ -74,13 +81,14 @@ jobs:
         env:
           USERS_TAG: ${{ steps.tag.outputs.users_tag }}
           FRONTEND_TAG: ${{ steps.tag.outputs.frontend_tag }}
+          LANDING_TAG: ${{ steps.tag.outputs.landing_tag }}
         run: |
           docker compose pull
           docker compose up -d
           trap 'docker compose down' EXIT
           for i in $(seq 1 15); do
-            if grpcurl -plaintext localhost:50051 list >/dev/null 2>&1 && curl -fsS http://localhost:8081/healthz >/dev/null 2>&1 && curl -fsS http://localhost:8080/ >/dev/null 2>&1; then
-              echo "OK: users-service:$USERS_TAG на :50051+:8081, frontend:$FRONTEND_TAG на :8080"
+            if grpcurl -plaintext localhost:50051 list >/dev/null 2>&1 && curl -fsS http://localhost:8081/healthz >/dev/null 2>&1 && curl -fsS http://localhost:8080/ >/dev/null 2>&1 && curl -fsS http://localhost:8082/ >/dev/null 2>&1; then
+              echo "OK: users-service:$USERS_TAG на :50051+:8081, frontend:$FRONTEND_TAG на :8080, landing:$LANDING_TAG на :8082"
               exit 0
             fi
             if [ "$i" = 15 ]; then
@@ -96,11 +104,12 @@ jobs:
         run: |
           sed -i "s/^USERS_TAG=.*/USERS_TAG=${{ steps.tag.outputs.users_tag }}/" .env.example
           sed -i "s/^FRONTEND_TAG=.*/FRONTEND_TAG=${{ steps.tag.outputs.frontend_tag }}/" .env.example
+          sed -i "s/^LANDING_TAG=.*/LANDING_TAG=${{ steps.tag.outputs.landing_tag }}/" .env.example
           if git diff --quiet; then
             echo "tags already up to date — nothing to commit"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "deploy: bump USERS_TAG=${{ steps.tag.outputs.users_tag }} FRONTEND_TAG=${{ steps.tag.outputs.frontend_tag }}"
+          git commit -am "deploy: bump USERS_TAG=${{ steps.tag.outputs.users_tag }} FRONTEND_TAG=${{ steps.tag.outputs.frontend_tag }} LANDING_TAG=${{ steps.tag.outputs.landing_tag }}"
           git push
