@@ -5,7 +5,7 @@ up:
     #!/usr/bin/env bash
     set -euo pipefail
     [ -f .env ] || cp .env.example .env
-    for VAR in USERS_TAG FRONTEND_TAG LANDING_TAG; do
+    for VAR in USERS_TAG FRONTEND_TAG; do
       VAL=$(grep "^$VAR=" .env.example | cut -d= -f2)
       if grep -q "^$VAR=" .env; then
         sed -i "s/^$VAR=.*/$VAR=$VAL/" .env

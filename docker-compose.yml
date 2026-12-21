@@ -14,9 +14,3 @@ services:
     ports:
       - "8080:80"
     restart: unless-stopped
-
-  landing:
-    image: ghcr.io/nq-bank/landing:${LANDING_TAG:?set LANDING_TAG}
-    ports:
-      - "8082:80" # лендинг NQ Банка (Next.js статический экспорт)
-    restart: unless-stopped
